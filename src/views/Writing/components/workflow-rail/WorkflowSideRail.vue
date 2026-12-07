@@ -482,6 +482,7 @@ onBeforeUnmount(() => {
   width: var(--rail-bar-width);
   padding: 10px 0;
   gap: 14px;
+  overflow-y: auto;
   border-left: 1px solid rgba(128, 128, 128, 0.08);
   background: var(--tool-sidebar-bg);
 }
@@ -489,6 +490,7 @@ onBeforeUnmount(() => {
 .rail-tool {
   position: relative;
   display: flex;
+  flex-shrink: 0;
   flex-direction: column;
   align-items: center;
   gap: 4px;

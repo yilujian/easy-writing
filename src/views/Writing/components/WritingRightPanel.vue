@@ -437,10 +437,12 @@ onBeforeUnmount(() => {
     align-items: center;
     padding: 8px 0;
     gap: 16px;
+    overflow-y: auto;
     flex-shrink: 0; // Prevent sidebar from shrinking
 
     .tool-item {
       position: relative;
+      flex-shrink: 0;
       display: flex;
       flex-direction: column;
       align-items: center;

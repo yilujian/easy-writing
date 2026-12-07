@@ -1,6 +1,6 @@
 [package]
 name = "ew-client-desktop"
-version = "2.1.1"
+version = "2.1.2"
 description = "易创桌面客户端"
 authors = ["yilujian"]
 license = "AGPL-3.0-only"

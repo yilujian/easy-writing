@@ -62,7 +62,7 @@
                 </figure>
                 <figure>
                   <figcaption>易创网文反馈群</figcaption>
-                  <img :src="groupQr" alt="易创网文反馈群二维码" />
+                  <img :src="groupQr" alt="易创网文反馈群二维码" @error="useBundledGroupQr" />
                 </figure>
               </div>
             </details>
@@ -98,7 +98,13 @@ import { computed, ref, watch, nextTick } from 'vue'
 import type { DesktopUpdateSnapshot } from '@/utils/desktop-update'
 import { inkConfirm } from '@/utils/ink-confirm'
 import personalQr from '@/assets/images/feedback-wechat.png'
-import groupQr from '@/assets/images/feedback-wechat-group.png'
+import bundledGroupQr from '@/assets/images/feedback-wechat-group.png'
+import { WECHAT_GROUP_QR_URL } from '@/config/opensource'
+
+const groupQr = ref(WECHAT_GROUP_QR_URL)
+const useBundledGroupQr = () => {
+  if (groupQr.value !== bundledGroupQr) groupQr.value = bundledGroupQr
+}
 
 const props = defineProps<{
   visible: boolean
@@ -136,6 +142,7 @@ const confirmUpdate = async () => {
 let previousFocus: HTMLElement | null = null
 watch(() => props.visible, async visible => {
   if (visible) {
+    groupQr.value = WECHAT_GROUP_QR_URL
     previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
     await nextTick()
     dialogRef.value?.focus()

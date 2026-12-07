@@ -37,6 +37,15 @@
   color: var(--ink-main);
 }
 
+:deep(.w-e-scroll) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+:deep(.w-e-scroll::-webkit-scrollbar) {
+  width: 6px;
+}
+
 :deep(.w-e-toolbar) {
   background-color: transparent !important;
 }
