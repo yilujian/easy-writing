@@ -144,7 +144,7 @@ For the following services or other partnership ideas, contact me by email or We
 
 **WeChat group**: the Easy Writing feedback group, for questions and suggestions. The group QR code changes weekly; if it has expired, add the WeChat above and ask to be invited.
 
-<img src="./docs/images/wechat-group.png" alt="Easy Writing feedback group QR code" width="260">
+<img src="./docs/images/wechat-group.png?v=20261207" alt="Easy Writing feedback group QR code" width="260">
 
 ## License
 
