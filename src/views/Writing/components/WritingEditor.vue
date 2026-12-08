@@ -730,6 +730,7 @@ import AICopilotExtension from '../extends/AICopilotExtension'
 import PersistentSelectionExtension from '../extends/SelectionExtension'
 import AiReviewExtension from '../extends/AiReviewExtension'
 import FindReplace from '../extends/FindReplaceExtension'
+import { revealFindMatch } from '../editor-utils/reveal-find-match'
 import SensitiveExtension from '../extends/SensitiveExtension'
 import EntityHighlightExtension, {
   type EntityHighlightItem,
@@ -1153,6 +1154,7 @@ let lastCaretPos = 0
 let writingPositionTimer: number | null = null
 /** 进入作品后的第一次恢复给一次轻提示，之后切章静默恢复 */
 let pendingPositionHint = true
+let bookFindTargetChapter: number | null = null
 
 const persistWritingPosition = (chapterId = Number(activeChapterId.value || 0)) => {
   if (writingPositionTimer) {
@@ -1179,7 +1181,7 @@ const scheduleWritingPositionPersist = () => {
 const restoreWritingPosition = (chapterId: number) => {
   const showHint = pendingPositionHint
   pendingPositionHint = false
-  if (!readUiPreferences().restoreWritingPosition) return
+  if (chapterId === bookFindTargetChapter || !readUiPreferences().restoreWritingPosition) return
   const ed = editor.value
   if (!ed || !props.bookId) return
   const record = readWritingPosition(props.bookId, chapterId)
@@ -2030,17 +2032,22 @@ async function prepareBookFind() {
 async function openBookFindChapter(chapterId: number) {
   const bookId = String(props.bookId)
   if (!await prepareBookFind()) throw new Error('当前章节尚未保存，无法切换匹配章节')
-  if (Number(activeChapterId.value) !== chapterId) {
-    window.dispatchEvent(new CustomEvent('ew-writing-open-chapter', { detail: { chapterId } }))
+  bookFindTargetChapter = chapterId
+  try {
+    if (Number(activeChapterId.value) !== chapterId) {
+      window.dispatchEvent(new CustomEvent('ew-writing-open-chapter', { detail: { chapterId } }))
+    }
+    const deadline = Date.now() + 10000
+    while (Date.now() < deadline) {
+      if (String(props.bookId) !== bookId) throw new Error('作品已切换，请重新搜索')
+      if (Number(readyChapterId.value) === chapterId && chapterContentReady.value) { await nextTick(); return }
+      if (chapterLoadError.value) throw new Error(chapterLoadError.value)
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    throw new Error('章节未能打开，请先在目录中打开后重试')
+  } finally {
+    bookFindTargetChapter = null
   }
-  const deadline = Date.now() + 10000
-  while (Date.now() < deadline) {
-    if (String(props.bookId) !== bookId) throw new Error('作品已切换，请重新搜索')
-    if (Number(readyChapterId.value) === chapterId && chapterContentReady.value) { await nextTick(); return }
-    if (chapterLoadError.value) throw new Error(chapterLoadError.value)
-    await new Promise(resolve => setTimeout(resolve, 25))
-  }
-  throw new Error('章节未能打开，请先在目录中打开后重试')
 }
 
 async function commitBookReplacement(batch: ChapterReplacementBatch) {
@@ -2387,6 +2394,16 @@ const createEditorInstance = (content: unknown) => {
       },
     })
 
+    ed.on('transaction', ({ transaction }) => {
+      if (!transaction.getMeta('scrolledToMatch')) return
+      const pane = editorScrollRef.value
+      const hit = ed.view.dom.querySelector('.find-highlight-active')
+      if (!pane || !hit) return
+      const dialog = pane.ownerDocument.querySelector<HTMLElement>('.find-replace-dialog')
+      const position = revealFindMatch(pane, hit, dialog)
+      if (position) findModalPosition.value = position
+      editorStore.setWritingScrollRatio(getScrollRatio(pane), 'editor')
+    })
     ed.on('selectionUpdate', ({ transaction }) => {
       // 事务要真正传进来，查找跳转（scrolledToMatch）的气泡抑制才生效
       updateBubbleMenuPosition({ transaction })

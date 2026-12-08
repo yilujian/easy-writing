@@ -382,12 +382,16 @@ const restoreDefaults = async () => {
     min-height: 0;
     display: grid;
     grid-template-columns: 216px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     background: var(--bg-main);
     color: var(--ink-main);
     overflow: hidden;
   }
 
   .settings-center-nav {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
     padding: 30px 16px;
     border-right: 1px solid var(--ui-border);
     background:
@@ -1149,6 +1153,7 @@ const restoreDefaults = async () => {
     .settings-center-shell {
       height: 100%;
       grid-template-columns: 1fr;
+      grid-template-rows: fit-content(40%) minmax(0, 1fr);
       min-height: 0;
     }
 

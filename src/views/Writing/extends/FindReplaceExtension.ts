@@ -66,7 +66,7 @@ const FindReplace = Extension.create({
           const match = prev.matches[index]
           if (dispatch) dispatch(tr.setMeta(findReplacePluginKey, {
             ...prev, index, decorations: buildDecorations(state.doc, prev.matches, index),
-          }).setSelection(TextSelection.create(state.doc, match.from, match.to)).setMeta('scrolledToMatch', true).scrollIntoView())
+          }).setSelection(TextSelection.create(state.doc, match.from, match.to)).setMeta('scrolledToMatch', true))
           return true
         },
       setFindQuery:
@@ -87,50 +87,14 @@ const FindReplace = Extension.create({
           return true
         },
       nextMatch:
-        (): Command => ({ tr, state, dispatch, view }) => {
-          const prev = findReplacePluginKey.getState(state)!
-          if (!prev.matches.length) return true
-          const index = (prev.index + 1) % prev.matches.length
-          const deco = buildDecorations(state.doc, prev.matches, index)
-          const sel = prev.matches[index]
-          const next = { ...prev, index, decorations: deco }
-          if (dispatch) {
-            dispatch(tr.setMeta(findReplacePluginKey, next).setSelection(TextSelection.create(state.doc, sel.from, sel.to)).setMeta('scrolledToMatch', true).scrollIntoView())
-
-            // 匹配项切换后滚动到编辑区中央，避免只移动选区但用户看不到。
-            if (view) {
-              const dom = view.domAtPos(sel.from).node
-              if (dom && dom instanceof Element) {
-                dom.scrollIntoView({ block: 'center', behavior: 'smooth' })
-              } else if (dom && dom.parentElement) {
-                dom.parentElement.scrollIntoView({ block: 'center', behavior: 'smooth' })
-              }
-            }
-          }
-          return true
+        (): Command => ({ state, commands }) => {
+          const { index, matches } = findReplacePluginKey.getState(state)!
+          return !matches.length || commands.goToFindMatch((index + 1) % matches.length)
         },
       prevMatch:
-        (): Command => ({ tr, state, dispatch, view }) => {
-          const prev = findReplacePluginKey.getState(state)!
-          if (!prev.matches.length) return true
-          const index = (prev.index - 1 + prev.matches.length) % prev.matches.length
-          const deco = buildDecorations(state.doc, prev.matches, index)
-          const sel = prev.matches[index]
-          const next = { ...prev, index, decorations: deco }
-          if (dispatch) {
-            dispatch(tr.setMeta(findReplacePluginKey, next).setSelection(TextSelection.create(state.doc, sel.from, sel.to)).setMeta('scrolledToMatch', true).scrollIntoView())
-
-            // 匹配项切换后滚动到编辑区中央，避免只移动选区但用户看不到。
-            if (view) {
-              const dom = view.domAtPos(sel.from).node
-              if (dom && dom instanceof Element) {
-                dom.scrollIntoView({ block: 'center', behavior: 'smooth' })
-              } else if (dom && dom.parentElement) {
-                dom.parentElement.scrollIntoView({ block: 'center', behavior: 'smooth' })
-              }
-            }
-          }
-          return true
+        (): Command => ({ state, commands }) => {
+          const { index, matches } = findReplacePluginKey.getState(state)!
+          return !matches.length || commands.goToFindMatch((index - 1 + matches.length) % matches.length)
         },
       replaceCurrent:
         (): Command => ({ tr, state, dispatch }) => {

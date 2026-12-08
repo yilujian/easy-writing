@@ -529,15 +529,18 @@ onBeforeUnmount(() => {
 .ai-bubble-menu {
   position: relative;
   display: flex;
-  flex-direction: column;
+  flex-direction: var(--bubble-direction, column);
   align-items: center;
-  overflow: visible;
+  gap: 8px;
   min-width: 0;
+  max-width: 100%;
+  max-height: var(--bubble-max-height, calc(100vh - 16px));
   border-radius: 18px;
 }
 
 .toolbar-pill {
   position: relative;
+  flex: none;
   z-index: 2;
   min-height: 38px;
   display: inline-flex;
@@ -554,13 +557,14 @@ onBeforeUnmount(() => {
     content: '';
     position: absolute;
     left: 50%;
-    bottom: -7px;
+    top: var(--bubble-arrow-top, auto);
+    bottom: var(--bubble-arrow-bottom, -7px);
     width: 14px;
     height: 14px;
     background: inherit;
     border-right: 1px solid color-mix(in srgb, var(--ui-border) 70%, transparent);
     border-bottom: 1px solid color-mix(in srgb, var(--ui-border) 70%, transparent);
-    transform: translateX(-50%) rotate(45deg);
+    transform: translateX(-50%) rotate(var(--bubble-arrow-angle, 45deg));
     z-index: -1;
   }
 
@@ -606,20 +610,19 @@ onBeforeUnmount(() => {
 }
 
 .expand-panel {
-  position: absolute;
-  top: 50px;
-  left: 50%;
-  z-index: 1;
+  max-width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border: 1px solid color-mix(in srgb, var(--ui-border) 80%, transparent);
   border-radius: 12px;
   background: color-mix(in srgb, var(--ui-glass-bg) 94%, var(--bg-main));
   box-shadow: 0 14px 34px color-mix(in srgb, var(--ink-main) 18%, transparent);
   backdrop-filter: blur(20px);
-  transform: translateX(-50%);
 }
 
 .ai-panel {
-  width: min(360px, calc(var(--bubble-visible-width, 100vw) - 24px), calc(100vw - 48px));
+  width: 360px;
   padding: 8px 10px;
 }
 
@@ -660,6 +663,7 @@ onBeforeUnmount(() => {
 
 .ai-action-grid {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 7px;
   margin-bottom: 7px;
@@ -717,6 +721,9 @@ onBeforeUnmount(() => {
   color: var(--ink-text-secondary, #777);
 }
 .voice-picker .voice-option {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
   padding: 3px 10px;
   border-radius: 999px;
   border: 1px solid var(--ink-border, #e5e2dc);
@@ -814,7 +821,9 @@ onBeforeUnmount(() => {
 }
 
 .loading {
-  min-width: 190px;
+  min-width: min(190px, 100%);
+  max-width: 100%;
+  min-height: 0;
   display: inline-flex;
   flex-direction: column;
   gap: 8px;
@@ -827,6 +836,7 @@ onBeforeUnmount(() => {
 }
 
 .loading .loading-row {
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -846,6 +856,7 @@ onBeforeUnmount(() => {
   font-size: calc(13px * var(--ui-font-scale, 1));
   line-height: 1.8;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   text-align: left;
 }
 

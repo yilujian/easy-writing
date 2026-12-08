@@ -83,8 +83,7 @@
               <figcaption>微信</figcaption>
             </figure>
             <figure class="contact-qr">
-              <img :src="groupQr" alt="易创网文反馈群二维码" @error="useBundledGroupQr" />
-              <figcaption>易创网文反馈群</figcaption>
+              <FeedbackGroupQr />
             </figure>
           </div>
         </aside>
@@ -103,10 +102,9 @@ import {
   CONTACT_EMAIL,
   GITHUB_NEW_ISSUE_URL,
   OFFICIAL_SITE_URL,
-  WECHAT_GROUP_QR_URL,
   WECHAT_PERSONAL_QR_URL
 } from '@/config/opensource'
-import bundledGroupQr from '@/assets/images/feedback-wechat-group.png'
+import FeedbackGroupQr from '@/components/FeedbackGroupQr.vue'
 import bundledPersonalQr from '@/assets/images/feedback-wechat.png'
 
 const route = useRoute()
@@ -205,12 +203,8 @@ const submitToGitHub = async () => {
 }
 
 const siteLabel = OFFICIAL_SITE_URL.replace(/^https?:\/\//, '')
-// 二维码先取官网上的最新一张，取不到再用安装包里带的
-const groupQr = ref(WECHAT_GROUP_QR_URL)
+// 个人联系码支持安装包内的离线回退。
 const personalQr = ref(WECHAT_PERSONAL_QR_URL)
-const useBundledGroupQr = () => {
-  if (groupQr.value !== bundledGroupQr) groupQr.value = bundledGroupQr
-}
 const useBundledPersonalQr = () => {
   if (personalQr.value !== bundledPersonalQr) personalQr.value = bundledPersonalQr
 }
@@ -468,7 +462,7 @@ const copyEmail = async () => {
   align-items: center;
   gap: 8px;
 
-  img {
+  :deep(img) {
     width: 220px;
     height: 220px;
     padding: 10px;

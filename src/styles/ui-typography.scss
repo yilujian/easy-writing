@@ -62,7 +62,6 @@ html[data-ui-enlarged] {
   .ew-close-btn { flex-shrink: 0; }
 
   .settings-center-modal {
-    .settings-center-nav { min-height: 0; overflow-y: auto; }
     .settings-nav-item { height: auto; min-height: 44px; padding-top: 10px; padding-bottom: 10px; }
     .settings-nav-item span { overflow-wrap: anywhere; }
     .settings-nav-item i { flex-shrink: 0; }

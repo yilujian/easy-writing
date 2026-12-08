@@ -5,6 +5,8 @@
   position: fixed;
   z-index: 99999;
   display: flex;
+  width: max-content;
+  max-width: var(--bubble-max-width, calc(100vw - 16px));
   padding: 0;
   pointer-events: auto;
   white-space: nowrap;

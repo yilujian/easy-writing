@@ -312,12 +312,13 @@ async function goTo(chapterId: number, index: number) {
   const version = requestVersion
   navigating.value = true
   try {
-    if (props.activeChapterId !== chapterId) {
+    if (props.activeChapterId !== chapterId || !props.ready) {
       if (!props.openChapter) throw new Error('当前页面不支持跨章定位')
       await props.openChapter(chapterId)
       await nextTick()
     }
     if (disposed || version !== requestVersion || !visible.value) return
+    if (props.activeChapterId !== chapterId || !props.ready) return
     synchronizeEditor()
     if (!props.editor?.commands.goToFindMatch(index)) {
       stale.value = true

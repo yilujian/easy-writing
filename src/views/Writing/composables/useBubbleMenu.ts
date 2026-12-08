@@ -1,4 +1,4 @@
-import { nextTick, ref, type ComputedRef, type Ref } from 'vue'
+import { ref, watch, type ComputedRef, type Ref } from 'vue'
 import type { Editor } from '@tiptap/vue-3'
 import type { Transaction } from 'prosemirror-state'
 
@@ -24,82 +24,83 @@ export const useBubbleMenu = (options: BubbleMenuOptions) => {
   })
   const bubbleMenuRef = ref<HTMLElement | null>(null)
 
-  const updateBubbleMenuPosition = ({ transaction }: { transaction?: Transaction | null } = {}) => {
-    if (!editor.value || !bubbleMenuAllowed.value) {
-      isBubbleMenuVisible.value = false
-      return
-    }
-    const { from, to, empty } = editor.value.state.selection
-
-    // 如果选区为空或正在 Review，则隐藏
-    // 如果是查找跳转导致的选区变化(scrolledToMatch)，也不显示气泡菜单
-    if (empty || isReviewing.value || transaction?.getMeta('scrolledToMatch')) {
-      isBubbleMenuVisible.value = false
-      return
-    }
-
-    const view = editor.value.view
+  function placeMenu() {
+    const menu = bubbleMenuRef.value
+    const ed = editor.value
+    if (!menu || !ed || ed.isDestroyed || !isBubbleMenuVisible.value) return
+    const view = ed.view
+    const { from, to, empty } = view.state.selection
+    if (empty) return
+    const frame = view.dom.closest('.editor-content')?.getBoundingClientRect()
+    if (!frame) return
+    const viewport = window.visualViewport
+    const margin = 8
+    const gap = 10
+    const left = (viewport?.offsetLeft ?? 0) + margin
+    const right = left + (viewport?.width ?? window.innerWidth) - 2 * margin
+    const viewportTop = viewport?.offsetTop ?? 0
+    const top = Math.max(frame.top, viewportTop) + margin
+    const bottom = Math.min(frame.bottom, viewportTop + (viewport?.height ?? window.innerHeight)) - margin
     const start = view.coordsAtPos(from)
     const end = view.coordsAtPos(to)
+    const width = Math.min(menu.offsetWidth, right - left)
+    const height = Math.min(menu.offsetHeight, Math.max(0, bottom - top))
+    const above = start.top - gap - top
+    const below = bottom - end.bottom - gap
+    const placeAbove = above >= height || (below < height && above >= below)
+    const y = placeAbove ? start.top - gap - height : end.bottom + gap
+    const center = (start.left + end.right) / 2
 
-    const editorWrapper = document.querySelector('.editor-wrapper')
-    if (!editorWrapper) return
-    const editorRect = editorWrapper.getBoundingClientRect()
-
-    const centerX = (start.left + end.right) / 2
-    const MENU_HEIGHT = 48
-    const GAP = 10
-
-    let targetTop = start.top - GAP - MENU_HEIGHT
-    const relativeTop = start.top - editorRect.top
-
-    if (relativeTop < MENU_HEIGHT + GAP) {
-      targetTop = end.bottom + GAP
-    }
-
-    isBubbleMenuAnimating.value = false
     bubbleMenuStyle.value = {
-      left: `${centerX}px`,
-      top: `${targetTop}px`,
-      transformOrigin:
-        relativeTop < MENU_HEIGHT + GAP ? 'center top' : 'center bottom',
+      left: `${Math.max(left + width / 2, Math.min(center, right - width / 2))}px`,
+      top: `${Math.max(top, Math.min(y, bottom - height))}px`,
+      transformOrigin: placeAbove ? 'center bottom' : 'center top',
+      '--bubble-max-width': `${right - left}px`,
+      '--bubble-max-height': `${Math.max(0, bottom - top)}px`,
+      '--bubble-direction': placeAbove ? 'column-reverse' : 'column',
+      '--bubble-arrow-top': placeAbove ? 'auto' : '-7px',
+      '--bubble-arrow-bottom': placeAbove ? '-7px' : 'auto',
+      '--bubble-arrow-angle': placeAbove ? '45deg' : '225deg',
     }
+  }
 
-    isBubbleMenuVisible.value = true
-
-    nextTick(() => {
-      if (!bubbleMenuRef.value) return
-
-      const menuWidth = bubbleMenuRef.value.offsetWidth
-      const halfWidth = menuWidth / 2
-      const visibleLeft = 12
-      const visibleRight = window.innerWidth - 12
-      const nextStyle: Record<string, string> = {
-        ...bubbleMenuStyle.value,
-        '--bubble-visible-width': `${Math.max(0, visibleRight - visibleLeft)}px`,
-      }
-
-      // 菜单挂到 body 后按视口收口，避免被编辑器和侧栏裁剪。
-      let newCenterX = centerX
-      const minCenterX = visibleLeft + halfWidth + 12
-      const maxCenterX = visibleRight - halfWidth - 12
-
-      if (minCenterX <= maxCenterX) {
-        newCenterX = Math.min(Math.max(newCenterX, minCenterX), maxCenterX)
-      } else {
-        newCenterX = (visibleLeft + visibleRight) / 2
-      }
-      if (Math.abs(newCenterX - centerX) > 1) {
-        nextStyle.left = `${newCenterX}px`
-      }
-      bubbleMenuStyle.value = nextStyle
-
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          isBubbleMenuAnimating.value = true
-        })
+  // 子面板、人物列表或流式预览变高后，同样按整个菜单的实际尺寸定位。
+  watch(bubbleMenuRef, (menu, _, onCleanup) => {
+    isBubbleMenuAnimating.value = false
+    if (!menu) return
+    let frame = 0
+    const schedule = () => {
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        placeMenu()
+        isBubbleMenuAnimating.value = true
       })
+    }
+    const observer = new ResizeObserver(schedule)
+    observer.observe(menu)
+    const pane = editor.value?.view.dom.closest('.editor-content')
+    if (pane) observer.observe(pane)
+    window.addEventListener('resize', schedule)
+    const viewport = window.visualViewport
+    viewport?.addEventListener('resize', schedule)
+    viewport?.addEventListener('scroll', schedule)
+    placeMenu()
+    schedule()
+    onCleanup(() => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+      window.removeEventListener('resize', schedule)
+      viewport?.removeEventListener('resize', schedule)
+      viewport?.removeEventListener('scroll', schedule)
     })
+  }, { flush: 'post' })
+
+  const updateBubbleMenuPosition = ({ transaction }: { transaction?: Transaction | null } = {}) => {
+    isBubbleMenuVisible.value = Boolean(editor.value && bubbleMenuAllowed.value
+      && !editor.value.state.selection.empty && !isReviewing.value
+      && !transaction?.getMeta('scrolledToMatch'))
+    if (isBubbleMenuVisible.value) placeMenu()
   }
 
   const hideBubbleMenu = () => {
