@@ -148,6 +148,9 @@ const recordAiCall = (entry: {
 
 // 非流式生成给足时间：润色/扩写可能一次产出几百字
 const COMPLETION_TIMEOUT_MS = 90_000
+// 拆书只限制建立连接的时间，模型生成期间由用户决定何时停止。
+const CONNECT_TIMEOUT_MS = 60_000
+const isBreakdownScene = (scene?: string) => scene === 'breakdown_chapter' || scene === 'breakdown_report'
 
 /** 非流式拿到空正文时按 finish_reason 说人话：空串交给下游只会炸出 "JSON Parse error: Unexpected EOF" 这种天书 */
 const describeEmptyCompletion = (finishReason: string, hasReasoning: boolean): string => {
@@ -177,7 +180,7 @@ export const requestLocalChatCompletion = async (options: {
   /** 采样温度（0-2）：来自提示词库逐场景配置；未传用模型服务默认 */
   temperature?: number
   signal?: AbortSignal
-  /** 整次请求的时间上限，不传按 90 秒；大纲这类一次吐几千 token 的非流式调用要给足 */
+  /** 整次请求的时间上限。拆书默认等待到完成或取消，其他场景默认 90 秒。 */
   timeoutMs?: number
 } & LocalAiSceneTag): Promise<string> => {
   const model = getLocalAiModelSecret(options.modelCode)
@@ -188,14 +191,15 @@ export const requestLocalChatCompletion = async (options: {
   const petActivity = beginPetActivity(options.sceneLabel ? `正在${options.sceneLabel}…` : 'AI 正在处理…')
   const startedAt = Date.now()
   const recordInput = messagesToText(options.messages)
-  const timeoutMs = options.timeoutMs || COMPLETION_TIMEOUT_MS
+  const breakdown = isBreakdownScene(options.scene)
+  const timeoutMs = options.timeoutMs || (breakdown ? 0 : COMPLETION_TIMEOUT_MS)
 
   const controller = new AbortController()
   let timedOut = false
-  const timer = window.setTimeout(() => {
+  const timer = timeoutMs > 0 ? window.setTimeout(() => {
     timedOut = true
     controller.abort()
-  }, timeoutMs)
+  }, timeoutMs) : undefined
   const onCallerAbort = () => controller.abort()
   if (options.signal) {
     if (options.signal.aborted) controller.abort()
@@ -206,6 +210,7 @@ export const requestLocalChatCompletion = async (options: {
     const aiFetch = await resolveAiFetch()
     const response = await aiFetch(joinAiUrl(model.baseUrl, 'chat/completions'), {
       method: 'POST',
+      ...(breakdown && { connectTimeout: CONNECT_TIMEOUT_MS }),
       signal: controller.signal,
       headers: buildAuthHeaders(model.apiKey),
       body: JSON.stringify(
@@ -249,7 +254,7 @@ export const requestLocalChatCompletion = async (options: {
     return content
   } catch (error) {
     // 用户主动中止统一整形成 AbortError 抛出（桌面端原始值是字符串），调用方按老约定静默
-    const readable = isAbortError(error)
+    const readable = controller.signal.aborted || isAbortError(error)
       ? timedOut
         ? new Error(`生成超时（${timeoutMs / 1000} 秒无结果），请重试`)
         : new DOMException('The operation was aborted.', 'AbortError')
@@ -282,8 +287,7 @@ export const requestLocalChatCompletion = async (options: {
 // 流式对话（OpenAI 兼容 SSE：data: {choices:[{delta:{content}}]} … data: [DONE]）
 // ---------------------------------------------------------------------------
 
-// 首字节等待与分片间空闲上限：任一超时主动中止，避免连接挂起时界面永远"生成中"
-const STREAM_CONNECT_TIMEOUT_MS = 60_000
+// 普通流式请求收到首个分片后，按分片间隔判断是否超时。
 const STREAM_IDLE_TIMEOUT_MS = 90_000
 
 /** 模型发起的一次工具调用（OpenAI 兼容形状，arguments 为 JSON 文本） */
@@ -385,6 +389,7 @@ export const streamLocalChatCompletion = async (
   const controller = new AbortController()
   let timedOut = false
   let idleTimer: number | null = null
+  const breakdown = isBreakdownScene(options.scene)
   const clearIdle = () => {
     if (idleTimer) {
       window.clearTimeout(idleTimer)
@@ -392,6 +397,7 @@ export const streamLocalChatCompletion = async (
     }
   }
   const armIdle = (ms: number) => {
+    if (breakdown) return
     clearIdle()
     idleTimer = window.setTimeout(() => {
       timedOut = true
@@ -411,9 +417,10 @@ export const streamLocalChatCompletion = async (
       for (const name of ['messages','model','tools','tool_choice','stream','max_tokens','max_completion_tokens']) delete extraBody[name]
       extraBody.stream_options = { include_usage: true }
     }
-    armIdle(STREAM_CONNECT_TIMEOUT_MS)
+    armIdle(CONNECT_TIMEOUT_MS)
     const response = await aiFetch(joinAiUrl(model.baseUrl, 'chat/completions'), {
       method: 'POST',
+      ...(breakdown && { connectTimeout: CONNECT_TIMEOUT_MS }),
       signal: controller.signal,
       headers: buildAuthHeaders(model.apiKey),
       body: JSON.stringify(
@@ -505,7 +512,7 @@ export const streamLocalChatCompletion = async (
     callbacks.onDone()
     return result(finishReason || (toolCallParts.size ? 'tool_calls' : 'stop'))
   } catch (error) {
-    if (isAbortError(error)) {
+    if (controller.signal.aborted || isAbortError(error)) {
       if (timedOut) {
         petActivity.error()
         recordStream(0, 'AI 响应超时')

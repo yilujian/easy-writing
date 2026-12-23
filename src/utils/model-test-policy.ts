@@ -9,19 +9,21 @@ export function isModelTestWait(value: unknown): value is ModelTestWaitSeconds {
   return value === 120 || value === 300 || value === 600
 }
 
+export function isLocalModelEndpoint(model: Pick<Partial<UserAiModelSavePayload>, 'provider' | 'baseUrl'>): boolean {
+  if (model.provider === 'local') return true
+  try {
+    const host = new URL(model.baseUrl || '').hostname.replace(/\.$/, '')
+    return host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || /^127(?:\.\d+){3}$/.test(host)
+  } catch {
+    return false
+  }
+}
+
 export function modelTestWaitSeconds(
   model: Pick<Partial<UserAiModelSavePayload>, 'provider' | 'baseUrl' | 'testWaitSeconds'>
 ): ModelTestWaitSeconds {
   if (isModelTestWait(model.testWaitSeconds)) return model.testWaitSeconds
-  if (model.provider === 'local') return 300
-  try {
-    const host = new URL(model.baseUrl || '').hostname
-    if (host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || /^127\./.test(host))
-      return 300
-  } catch {
-    /* 地址校验由测试入口负责。 */
-  }
-  return 120
+  return isLocalModelEndpoint(model) ? 300 : 120
 }
 
 /** 只在内存比较配置，既不存储也不返回给界面，避免旧结果覆盖新配置。 */

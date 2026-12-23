@@ -161,19 +161,27 @@ export const continueLocalBreakdown = async (data: {
   count?: number
   chapterIds?: number[]
   async?: number
-}, options: BreakdownOptions = {}) => {
-  options.signal?.throwIfAborted()
+}, requestOptions: BreakdownOptions = {}) => {
+  requestOptions.signal?.throwIfAborted()
   if (getLiveLocalTask(data.projectId)) throw new Error('该拆书项目已有任务正在执行')
   const project = await readLocalBreakdownProject(data.projectId)
   if (!project) throw new Error('拆书项目不存在')
   const picked = pickLocalBreakdownChapters(project, data)
   if (!picked.length) throw new Error('暂无待拆章节')
   // 提交前确认模型可用，报错发生在用户点击的当下而不是后台静默失败
-  if (!options.modelCode) await resolveBreakdownModel()
-  options.signal?.throwIfAborted()
+  if (!requestOptions.modelCode) await resolveBreakdownModel()
+  requestOptions.signal?.throwIfAborted()
   // 读取和模型校验之后再检查一次，防止两个入口同时启动同一项目。
   if (getLiveLocalTask(data.projectId)) throw new Error('该拆书项目已有任务正在执行')
-  registerLiveLocalTask({ taskId: Number(project.id), runId: Number(project.id), kind: 'breakdown', requestCancel: () => undefined })
+  const controller = new AbortController()
+  const cancel = () => controller.abort()
+  requestOptions.signal?.addEventListener('abort', cancel, { once: true })
+  const options = { ...requestOptions, signal: controller.signal }
+  registerLiveLocalTask({ taskId: project.id, runId: project.id, kind: 'breakdown', requestCancel: cancel })
+  const release = () => {
+    requestOptions.signal?.removeEventListener('abort', cancel)
+    unregisterLiveLocalTask(project.id)
+  }
   // Pi 的状态更新合并到最新记录，不能用启动时快照复活已删除的项目/章节。
   const update = (change: (p: LocalBreakdownProject) => void) => mutateDesktopRecord('ew-local-breakdown/kv', `project:${project.id}`, value => {
     if (!value) throw new Error('拆书项目已删除')
@@ -193,7 +201,7 @@ export const continueLocalBreakdown = async (data: {
       for (const item of picked) { item.status = 'processing'; item.errorMessage = undefined }
       recalcLocalBreakdownProject(project); await writeLocalBreakdownProject(project)
     }
-  } catch (cause) { unregisterLiveLocalTask(Number(project.id)); throw cause }
+  } catch (cause) { release(); throw cause }
   const work = (async () => {
     try {
       for (const [index, item] of picked.entries()) {
@@ -236,11 +244,13 @@ export const continueLocalBreakdown = async (data: {
             await writeLocalBreakdownProject(current)
           }
         }
-      } finally { unregisterLiveLocalTask(Number(project.id)) }
+      } finally { release() }
     }
   })()
   if (options.wait) await work
-  else void work.catch(error => console.error('拆书任务执行失败', error))
+  else void work.catch(error => {
+    if (!controller.signal.aborted) console.error('拆书任务执行失败', error)
+  })
 
   const result: BreakdownContinueResult = {
     projectId: Number(project.id),
@@ -254,7 +264,7 @@ export const continueLocalBreakdown = async (data: {
 }
 
 /** 全书汇总报告（替代 /breakdown/project/report/generate）：聚合已拆各章产物 */
-export const generateLocalBreakdownReport = async (data: { projectId: number }) => {
+export const generateLocalBreakdownReport = async (data: { projectId: number }, signal?: AbortSignal) => {
   const project = await readLocalBreakdownProject(data.projectId)
   if (!project) throw new Error('拆书项目不存在')
   const doneChapters = project.chapters
@@ -280,12 +290,14 @@ export const generateLocalBreakdownReport = async (data: { projectId: number }) 
     )
   }
   const raw = await requestLocalChatCompletion({
+    signal,
     temperature: promptTemperature('breakdown', 'system'),
     scene: 'breakdown_report',
     sceneLabel: '拆书·全书报告',
     modelCode,
     messages: buildBookReportMessages({ bookTitle: project.title, chapterBriefs: briefs }),
   })
+  signal?.throwIfAborted()
   let parsed: JsonRecord | null = null
   try {
     parsed = parseAiJson(raw, ['editorNotes', 'outlineRecovery'])

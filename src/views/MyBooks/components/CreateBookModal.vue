@@ -1,5 +1,5 @@
 <template>
-  <EwModal v-model:visible="visibleProxy" title="新建作品" width="min(920px, calc(100vw - 32px))" :close-on-click-modal="true" @close="close">
+  <EwModal :visible="visible" title="新建作品" width="min(920px, calc(100vw - 32px))" :close-on-click-modal="!submitLoading" @close="close">
     <!-- 内容滚动区 -->
     <div class="content-wrapper">
 
@@ -209,11 +209,6 @@ const emit = defineEmits<{
   success: [book?: Book]
 }>();
 
-const visibleProxy = computed({
-  get: () => props.visible,
-  set: (val) => emit('update:visible', val)
-});
-
 // --- Data ---
 const form = reactive({
   id: undefined as number | undefined,
@@ -420,14 +415,14 @@ const submit = async () => {
       ElMessage.success('创建成功');
       emit('success', createdBook);
     }
-    introUndoSnapshot.value = null;
-    close();
   } catch (error) {
     console.error('Submit failed:', error);
     ElMessage.error(String(error?.message || (form.id ? '修改失败，请稍后重试' : '创建失败，请稍后重试')));
+    return;
   } finally {
     submitLoading.value = false;
   }
+  close();
 };
 
 // Computed

@@ -28,12 +28,11 @@
           v-if="canShowReportButton"
           class="ink-btn ink-btn-outline"
           type="button"
-          :disabled="reportGenerating"
           @click="handleBookReport"
         >
-          <i v-if="reportGenerating" class="fa-solid fa-spinner fa-spin"></i>
+          <i v-if="reportRequest" class="fa-solid fa-stop"></i>
           <i v-else class="fa-solid fa-book-open-reader"></i>
-          {{ bookReport ? '查看全书报告' : '生成全书报告' }}
+          {{ reportRequest ? '停止生成报告' : bookReport ? '查看全书报告' : '生成全书报告' }}
         </button>
         <button v-if="desktop" class="ink-btn ink-btn-outline" type="button" @click="agentResultsVisible = true">历史章节卡与报告</button>
         <button v-if="desktop" class="ink-btn ink-btn-outline" type="button" @click="pacingVisible = true">
@@ -45,9 +44,11 @@
           <i class="fa-solid fa-download"></i>
           导出 Markdown
         </button>
-        <button class="ink-btn ink-btn-primary" type="button" :disabled="running" @click="handleContinue">
-          <i v-if="running" class="fa-solid fa-spinner fa-spin"></i>
-          <i v-else class="fa-solid fa-robot"></i>
+        <button v-if="hasRunningJob && (chapterRequest || getLiveLocalTask(projectId)?.kind === 'breakdown')" class="ink-btn ink-btn-outline" type="button" @click="stopChapterBreakdown">
+          <i class="fa-solid fa-stop"></i> 停止拆解
+        </button>
+        <button v-else class="ink-btn ink-btn-primary" type="button" :disabled="hasRunningJob" @click="handleContinue">
+          <i class="fa-solid fa-robot"></i>
           继续拆解
         </button>
       </div>
@@ -119,7 +120,7 @@
             </div>
             <div v-if="resolveChapterStatus(chapter) === 'failed'" class="chap-failed">
               <span class="chap-error">{{ chapter.errorMessage || '拆解失败，请重试' }}</span>
-              <button type="button" class="chap-retry" :disabled="running" @click.stop="handleBreakdownChapter(Number(chapter.id))">
+              <button type="button" class="chap-retry" :disabled="hasRunningJob" @click.stop="handleBreakdownChapter(Number(chapter.id))">
                 <i class="fa-solid fa-rotate-right"></i> 重试
               </button>
             </div>
@@ -147,7 +148,7 @@
           <button
             class="ink-btn ink-btn-primary"
             type="button"
-            :disabled="running || retryableCount === 0"
+            :disabled="hasRunningJob || retryableCount === 0"
             @click="handleBatch"
           >
             <i class="fa-solid fa-bolt"></i>
@@ -356,7 +357,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { inkConfirm } from '@/utils/ink-confirm'
@@ -379,6 +380,7 @@ import {
   continueLocalBreakdown as continueBreakdownApi,
   generateLocalBreakdownReport as generateBreakdownReportApi,
 } from '@/utils/local-breakdown-engine'
+import { getLiveLocalTask } from '@/utils/local-workflow-runtime'
 import { saveBlobFile } from '@/utils/download'
 import { showApiError } from '@/utils/api-error'
 import { isTauriRuntime } from '@/storage'
@@ -397,7 +399,7 @@ const projectDetail = ref<BreakdownProjectDetail | null>(null)
 const chapterList = ref<BreakdownChapterItem[]>([])
 const selectedChapterId = ref<number | null>(null)
 const chapterDetail = ref<BreakdownChapterDetail | null>(null)
-const running = ref(false)
+const chapterRequest = shallowRef<AbortController | null>(null)
 const pageActive = ref(true)
 const leaveNotified = ref(false)
 // 初次加载工作台数据的加载态与失败态（失败时提供重试入口）
@@ -436,7 +438,7 @@ const totalCount = computed(() => Number(projectDetail.value?.chapterCount || ch
 const doneCount = computed(() => chapterList.value.filter((item) => item.status === 'done').length)
 const retryableCount = computed(() => chapterList.value.filter((item) => item.status === 'wait' || item.status === 'failed').length)
 const hasRunningJob = computed(() => {
-  if (running.value) return true
+  if (chapterRequest.value) return true
   return (
     projectDetail.value?.status === 'processing' ||
     Number(projectDetail.value?.statusSummary?.processing || 0) > 0 ||
@@ -472,38 +474,44 @@ const goldenAnalysis = computed(() => chapterDetail.value?.analysis?.golden || n
 
 // ---- 全书汇总报告 ----
 const reportVisible = ref(false)
-const reportGenerating = ref(false)
+const reportRequest = shallowRef<AbortController | null>(null)
 const bookReport = computed(() => projectDetail.value?.report || null)
 const canShowReportButton = computed(
   () => Boolean(projectDetail.value?.canGenerateReport) || Boolean(bookReport.value)
 )
 
 const handleBookReport = async () => {
+  if (reportRequest.value) {
+    reportRequest.value.abort()
+    return
+  }
   if (bookReport.value) {
     reportVisible.value = true
     return
   }
   const projectId = Number(projectDetail.value?.id || 0)
-  if (!projectId || reportGenerating.value) return
+  if (!projectId) return
   try {
     await inkConfirm(
-      '将基于全部已拆解章节生成全书报告（大纲反推/人物弧线/伏笔账本/爽点曲线/编辑手记），本地模型生成约需 1-2 分钟。',
+      '将基于全部已拆解章节生成全书报告（大纲反推/人物弧线/伏笔账本/爽点曲线/编辑手记），生成时间取决于模型速度。',
       '生成全书报告',
       { confirmButtonText: '开始生成', cancelButtonText: '取消', type: 'info' }
     )
   } catch {
     return
   }
-  reportGenerating.value = true
+  const controller = new AbortController()
+  reportRequest.value = controller
   try {
-    await generateBreakdownReportApi({ projectId })
+    await generateBreakdownReportApi({ projectId }, controller.signal)
+    if (!pageActive.value) return
     await refreshDetailOnly()
     reportVisible.value = true
     ElMessage.success('全书报告已生成')
   } catch (error) {
-    showApiError(error, '生成全书报告失败')
+    if (pageActive.value && !controller.signal.aborted) showApiError(error, '生成全书报告失败')
   } finally {
-    reportGenerating.value = false
+    reportRequest.value = null
   }
 }
 
@@ -673,32 +681,6 @@ const handleSelectChapter = (chapterId: number) => {
   selectedChapterId.value = nextId
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
-const pollChapterStatus = async (chapterIds: number[], maxRounds = 30) => {
-  if (!canRequest() || !chapterIds.length) return false
-  for (let i = 0; i < maxRounds; i += 1) {
-    await sleep(2000)
-    if (!canRequest()) return false
-    try {
-      const [{ data }, { data: project }] = await Promise.all([
-        getBreakdownChapterListApi(projectId.value),
-        getBreakdownDetailApi(projectId.value)
-      ])
-      if (!pageActive.value) return false
-      chapterList.value = data
-      projectDetail.value = project
-      const done = data
-        .filter((item) => chapterIds.includes(item.id))
-        .every((item) => item.status === 'done' || item.status === 'failed')
-      if (done) return true
-    } catch (error) {
-      // 忽略单次轮询异常
-    }
-  }
-  return false
-}
-
 const resolveChapterStatus = (chapter: BreakdownChapterItem) => {
   return chapter.status
 }
@@ -794,8 +776,41 @@ const handleExport = async () => {
   }
 }
 
+const stopChapterBreakdown = () => {
+  if (chapterRequest.value) chapterRequest.value.abort()
+  else {
+    const task = getLiveLocalTask(projectId.value)
+    if (task?.kind === 'breakdown') task.requestCancel()
+  }
+}
+
+const runChapters = async (selection: { count: number } | { chapterIds: number[] }) => {
+  if (hasRunningJob.value) return
+  const controller = new AbortController()
+  chapterRequest.value = controller
+  try {
+    const { data } = await continueBreakdownApi({ projectId: projectId.value, ...selection }, { wait: true, signal: controller.signal })
+    if (!pageActive.value) return
+    await Promise.all([refreshChapters(), refreshProject()])
+    if (selectedChapterId.value) await loadChapterDetail(selectedChapterId.value)
+    const failed = chapterList.value.find(chapter => data.chapterIds.includes(chapter.id) && chapter.status === 'failed')
+    if (failed) ElMessage.error(failed.errorMessage || '拆解失败，请重试')
+    else ElMessage.success('拆解完成')
+  } catch (error) {
+    if (!pageActive.value) return
+    if (error instanceof Error && error.name === 'AbortError') {
+      await Promise.all([refreshChapters(), refreshProject()])
+      if (selectedChapterId.value) await loadChapterDetail(selectedChapterId.value)
+    } else {
+      showApiError(error, '拆解失败，请稍后重试')
+    }
+  } finally {
+    chapterRequest.value = null
+  }
+}
+
 const handleContinue = async () => {
-  if (running.value || !projectId.value) return
+  if (hasRunningJob.value || !projectId.value) return
   // 若正看着某一待拆/失败章，"继续拆解"就拆这一章，符合直觉；否则拆下一个待拆章。
   const selected = chapterList.value.find(item => Number(item.id) === Number(selectedChapterId.value))
   if (selected && ['wait', 'failed'].includes(resolveChapterStatus(selected))) {
@@ -804,32 +819,11 @@ const handleContinue = async () => {
   }
   const estimate = await confirmConsume(1)
   if (!estimate) return
-  running.value = true
-  try {
-    const { data: result } = await continueBreakdownApi({ projectId: projectId.value, count: 1, async: 1 })
-    const chapterIds = result.chapterIds || []
-    await Promise.all([refreshProject(), refreshChapters()])
-    startProjectPolling()
-    const finished = await pollChapterStatus(chapterIds)
-    await Promise.all([refreshChapters(), refreshProject()])
-    startProjectPolling()
-    if (selectedChapterId.value) {
-      await loadChapterDetail(selectedChapterId.value)
-    }
-    if (finished) {
-      ElMessage.success('拆解完成')
-    } else {
-      ElMessage.info('拆解仍在进行，请稍后刷新查看')
-    }
-  } catch (error) {
-    ElMessage.error('拆解失败，请稍后重试')
-  } finally {
-    running.value = false
-  }
+  await runChapters({ count: 1 })
 }
 
 const handleBreakdownChapter = async (chapterId: number) => {
-  if (!projectId.value || !chapterId) return
+  if (hasRunningJob.value || !projectId.value || !chapterId) return
   let estimate: Awaited<ReturnType<typeof estimateBreakdownApi>>['data']
   try {
     const res = await estimateBreakdownApi({
@@ -853,29 +847,7 @@ const handleBreakdownChapter = async (chapterId: number) => {
   } catch (error) {
     return
   }
-  try {
-    const { data: result } = await continueBreakdownApi({
-      projectId: projectId.value,
-      chapterIds: [chapterId],
-      async: 1
-    })
-    const chapterIds = result.chapterIds || [chapterId]
-    await Promise.all([refreshProject(), refreshChapters()])
-    startProjectPolling()
-    const finished = await pollChapterStatus(chapterIds)
-    await Promise.all([refreshChapters(), refreshProject()])
-    startProjectPolling()
-    if (selectedChapterId.value) {
-      await loadChapterDetail(selectedChapterId.value)
-    }
-    if (finished) {
-      ElMessage.success('拆解完成')
-    } else {
-      ElMessage.info('拆解仍在进行，请稍后刷新查看')
-    }
-  } catch (error) {
-    ElMessage.error('拆解失败，请稍后重试')
-  }
+  await runChapters({ chapterIds: [chapterId] })
 }
 
 const handleDeleteChapter = async (chapterId: number) => {
@@ -912,31 +884,10 @@ const handleMenuDelete = async () => {
 }
 
 const handleBatch = async () => {
-  if (running.value || !projectId.value || retryableCount.value === 0) return
+  if (hasRunningJob.value || !projectId.value || retryableCount.value === 0) return
   const estimate = await confirmConsume(5)
   if (!estimate) return
-  running.value = true
-  try {
-    const { data: result } = await continueBreakdownApi({ projectId: projectId.value, count: 5, async: 1 })
-    const chapterIds = result.chapterIds || []
-    await Promise.all([refreshProject(), refreshChapters()])
-    startProjectPolling()
-    const finished = await pollChapterStatus(chapterIds)
-    await Promise.all([refreshChapters(), refreshProject()])
-    startProjectPolling()
-    if (selectedChapterId.value) {
-      await loadChapterDetail(selectedChapterId.value)
-    }
-    if (finished) {
-      ElMessage.success('批量拆解完成')
-    } else {
-      ElMessage.info('拆解仍在进行，请稍后刷新查看')
-    }
-  } catch (error) {
-    ElMessage.error('拆解失败，请稍后重试')
-  } finally {
-    running.value = false
-  }
+  await runChapters({ count: 5 })
 }
 
 const handleBack = () => {
